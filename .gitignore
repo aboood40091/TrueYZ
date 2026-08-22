@@ -1,0 +1,26 @@
+# Build artifacts
+build/
+*.o
+*.d
+*.a
+*.so
+*.dylib
+
+# Binaries
+trueyz
+trueyz.exe
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Test files
+*.yaz0
+*.szs
+*.carc
+*.sarc
+*.arc
