@@ -63,13 +63,12 @@ TrueYZ is a reconstruction of a zlib-derived deflate front end driving a Yaz0 to
 
 3. **Lazy matching**: A match found at one position is held back until the next position has been searched, so a longer match starting one byte later can displace it. This is the main source of the ratio advantage over a greedy parser.
 
-4. **Sliding-window emulation**: zlib tracks positions inside a 2x window buffer that slides, not absolute file offsets. Where the search is allowed to reach depends on that offset, so the slide schedule is reproduced explicitly rather than working in absolute positions.
+4. **Sliding-window emulation**: zlib tracks positions inside a 2x window buffer that slides, not absolute file offsets. Where the search is allowed to reach depends on that offset, so the slide schedule is reproduced explicitly rather than working in absolute positions. That includes the end of the input, where zlib slides one position earlier than it does mid-stream.
 
 Several constants deviate from stock zlib, and each deviation changes the output. They are documented at the point of use in `trueyz.c` and must not be "corrected":
 
 | Constant | TrueYZ | Stock zlib |
 |---|---|---|
-| `MIN_LOOKAHEAD` | `MAX_MATCH + MIN_MATCH` | `MAX_MATCH + MIN_MATCH + 1` |
 | `MAX_DIST` | `4096` (full window) | `WSIZE - MIN_LOOKAHEAD` |
 | `MAX_MATCH` | `273` (Yaz0 long form) | `258` (deflate length codes) |
 | `MAX_LAZY` | `32` (zlib at level 7) | `258` (level 9) |
@@ -250,7 +249,7 @@ The output executable will be in `bin/Release/x64` for the given example command
 
 ## Command-Line Tool
 
-TrueYZ includes a simple CLI tool for compressing and decompressing files.
+TrueYZ includes a simple CLI tool for compressing files.
 
 ### Usage
 
@@ -282,6 +281,22 @@ trueyz --help
 | `-v, --version` | Show version information |
 
 The tool will not overwrite an existing file unless `-f` is given, and refuses to write its output over its own input. It exits `0` on success and `1` on any failure, and removes a partially written output file if the write fails.
+
+## Changes since v1.0.0
+
+**Exactness**
+
+- Fixed the window slide at the end of the input. zlib slides its window one position earlier there than it does mid-stream, and v1.0.0 slid at the mid-stream position throughout, so one search near the end of the input could reach further back than the reference encoder's.  
+  Only inputs of at least 7916 bytes whose length modulo 4096 is 3820 or more can be affected, and only at a single position within their last 276 bytes. Output for every other input is unchanged.
+- `MIN_LOOKAHEAD` now matches stock zlib (`MAX_MATCH + MIN_MATCH + 1`). v1.0.0 dropped the `+ 1` to obtain the mid-stream slide position, which `window_position()` now derives from the real constant.
+
+**API**
+
+- `trueyz_compress_align` and `trueyz_compress_align_scratch` now fail on an alignment of zero, as documented. They previously accepted it and wrote the same header as `trueyz_compress`.
+
+**Build**
+
+- Fixed a GCC `-Wold-style-declaration` warning on `compress_static`.
 
 ## Acknowledgements
 

@@ -16,13 +16,13 @@
 #ifndef TRUEYZ_H
 #define TRUEYZ_H
 
-#define TRUEYZ_VERSION 0x010000
+#define TRUEYZ_VERSION 0x010001
 
 #define TRUEYZ_VERSION_MAJOR 1
 #define TRUEYZ_VERSION_MINOR 0
-#define TRUEYZ_VERSION_REVISION 0
+#define TRUEYZ_VERSION_REVISION 1
 
-#define TRUEYZ_VERSION_STRING "1.0.0"
+#define TRUEYZ_VERSION_STRING "1.0.1"
 
 #include <stddef.h>
 #include <stdint.h>

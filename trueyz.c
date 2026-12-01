@@ -121,20 +121,21 @@ static uint32_t TRUEYZ_CLZ64(uint64_t x) { uint32_t n = 0; while (!(x & 0x800000
 #define WMASK (WSIZE - 1u)
 
 /*
- * Lookahead the window guarantees ahead of the scan position.
+ * Lookahead the window tries to keep ahead of the scan position.
  *
- * Stock zlib defines this as MAX_MATCH + MIN_MATCH + 1. The reference
- * encoder omits the +1, which shifts the point at which the window slides
- * and therefore shifts every match distance computed after the first slide.
+ * Same as stock zlib. Whenever fewer bytes than this are left in the window
+ * it is topped up, and it slides first if the scan position has come within
+ * this many bytes of its end. window_position() reproduces when that happens.
  */
-#define MIN_LOOKAHEAD (MAX_MATCH + MIN_MATCH)
+#define MIN_LOOKAHEAD (MAX_MATCH + MIN_MATCH + 1)
 
 /*
  * Furthest back-reference the search will consider.
  *
  * Stock zlib uses WSIZE - MIN_LOOKAHEAD to keep the match end inside
  * the window. The reference encoder uses the full 4096 supported by
- * Yaz0's 12-bit distance field.
+ * Yaz0's 12-bit distance field. Only the search reaches further: the
+ * window still slides where stock zlib slides it.
  */
 #define MAX_DIST YAZ0_MAX_MATCH_DISTANCE
 
@@ -147,7 +148,7 @@ static uint32_t TRUEYZ_CLZ64(uint64_t x) { uint32_t n = 0; while (!(x & 0x800000
 
 /*
  * Search effort.
- 
+ *
  * GOOD_MATCH and MAX_CHAIN are zlib's level 9 settings.
  * NICE_MATCH is also the maximum possible value like zlib's level 9.
  * MAX_LAZY matches zlib's level 7 setting.
@@ -424,10 +425,22 @@ static TRUEYZ_ALWAYS_INLINE void matcher_reset(trueyz_state_t* restrict state, u
 /*
  * Map an absolute input position to zlib's window offset for that position.
  *
- * zlib does not track absolute positions. It keeps a 2*WSIZE buffer and
- * slides it down by WSIZE whenever strstart reaches 2*WSIZE - MIN_LOOKAHEAD,
- * so strstart runs 0..7915 once and then cycles through
- * [WSIZE - MIN_LOOKAHEAD, 2*WSIZE - MIN_LOOKAHEAD) forever.
+ * zlib does not track absolute positions. It keeps a 2*WSIZE buffer, and
+ * before each step tops it up if fewer than MIN_LOOKAHEAD bytes are left in
+ * it. A top-up first slides the buffer down by WSIZE if strstart has reached
+ * the slide point, 2*WSIZE - MIN_LOOKAHEAD.
+ *
+ * While there is input left, the buffer is full after every top-up, so the
+ * lookahead only runs short one position past the slide point. strstart
+ * therefore runs 0..7915 once and then cycles through
+ * [WSIZE - MIN_LOOKAHEAD + 1, 2*WSIZE - MIN_LOOKAHEAD] forever.
+ *
+ * At the end of the input there is nothing left to top up with. If fewer
+ * than MIN_LOOKAHEAD bytes remain when strstart lands on the slide point,
+ * the lookahead is already short there and the buffer slides one position
+ * early. That one position is then searched at window offset
+ * WSIZE - MIN_LOOKAHEAD instead of 2*WSIZE - MIN_LOOKAHEAD, which shortens
+ * its reach.
  *
  * That offset is what decides how far back the search is allowed to reach,
  * so reproducing the reference output means reproducing the slide schedule.
@@ -435,14 +448,20 @@ static TRUEYZ_ALWAYS_INLINE void matcher_reset(trueyz_state_t* restrict state, u
  * indexed with absolute positions, because window offset and absolute
  * position are congruent modulo WSIZE by construction.
  */
-static TRUEYZ_ALWAYS_INLINE uint32_t window_position(uint32_t position)
+static TRUEYZ_ALWAYS_INLINE uint32_t window_position(uint32_t position, uint32_t length)
 {
-    const uint32_t first_slide = 2u * WSIZE - MIN_LOOKAHEAD;
+    const uint32_t slide_point = 2u * WSIZE - MIN_LOOKAHEAD;
 
-    if (position < first_slide)
+    if (position < slide_point)
         return position;
 
-    return (WSIZE - MIN_LOOKAHEAD) + ((position - first_slide) % WSIZE);
+    uint32_t offset = (WSIZE - MIN_LOOKAHEAD) + ((position - slide_point) % WSIZE);
+
+    /* On the slide point itself, the buffer has only slid at end of input */
+    if (offset == WSIZE - MIN_LOOKAHEAD && length - position >= MIN_LOOKAHEAD)
+        offset += WSIZE;
+
+    return offset;
 }
 
 /*
@@ -612,7 +631,7 @@ static TRUEYZ_ALWAYS_INLINE int compress_core(
          * resident in the window; chain_limit is the oldest position within
          * reach of a Yaz0 back-reference.
          */
-        uint32_t offset = window_position(position);
+        uint32_t offset = window_position(position, length);
         uint32_t window_base = position - offset;
         uint32_t chain_limit = (offset > MAX_DIST) ? (position - MAX_DIST) : window_base;
 
@@ -682,13 +701,13 @@ int trueyz_compress_scratch(const void* input, int length, void* output, void* s
 }
 int trueyz_compress_align_scratch(const void* input, int length, void* output, int alignment, void* scratch)
 {
-    if (length < 0 || alignment < 0 || input == NULL || output == NULL || scratch == NULL)
+    if (length < 0 || alignment <= 0 || input == NULL || output == NULL || scratch == NULL)
         return 0;
 
     return compress_core(input, (uint32_t)length, output, (uint32_t)alignment, (trueyz_state_t*)scratch);
 }
 #else
-static int TRUEYZ_ALWAYS_INLINE compress_static(const void* input, uint32_t length, void* output, uint32_t alignment)
+static TRUEYZ_ALWAYS_INLINE int compress_static(const void* input, uint32_t length, void* output, uint32_t alignment)
 {
     static trueyz_state_t state;
     return compress_core(input, length, output, alignment, &state);
@@ -702,7 +721,7 @@ int trueyz_compress(const void* input, int length, void* output)
 }
 int trueyz_compress_align(const void* input, int length, void* output, int alignment)
 {
-    if (length < 0 || alignment < 0 || input == NULL || output == NULL)
+    if (length < 0 || alignment <= 0 || input == NULL || output == NULL)
         return 0;
 
     return compress_static(input, (uint32_t)length, output, (uint32_t)alignment);
